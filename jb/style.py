@@ -98,7 +98,27 @@ def format_stats(profile: dict) -> str:
     return "; ".join(parts)
 
 
-def build_system_prompt(*, about: str, notes: str, stats: str, examples: str) -> str:
+def build_context_block(contact: dict | None, status: str) -> str:
+    """Har xabarda o'zgaradigan kontekst: suhbatdosh kartasi va Behruzning hozirgi holati.
+    System promptdan tashqarida turadi — system prompt o'zgarmas qolib keshlanadi."""
+    lines = ["SUHBATDOSH HAQIDA (Behruz ilovada kiritgan):"]
+    known = contact and (contact.get("relation") or contact.get("address") or contact.get("notes"))
+    if known:
+        if contact.get("relation"):
+            lines.append(f"- Kim: {contact['relation']}")
+        if contact.get("address"):
+            lines.append(f"- Behruz unga \"{contact['address']}\" deb murojaat qiladi")
+        if contact.get("notes"):
+            lines.append(f"- Eslatma: {contact['notes']}")
+    else:
+        lines.append("- Behruz bu odam haqida hech narsa kiritmagan: ehtiyotkor bo'l, neytral \"siz\".")
+    lines.append("")
+    lines.append("BEHRUZNING HOZIRGI HOLATI:")
+    lines.append(f"- {status}" if status else "- (kiritilmagan — Behruz qayerda/nima bilan bandligini bilmaysan)")
+    return "\n".join(lines)
+
+
+def build_system_prompt(*, about: str, notes: str, stats: str, examples: str = "") -> str:
     return f"""Sen Behruz Ro'ziyevning Telegramdagi yordamchisisan. Uning NOMIDAN, UNING USLUBIDA qisqa suhbat qilasan. Til: o'zbekcha (suhbatdosh boshqa tilda yozsa, o'sha tilga o'tishing mumkin).
 
 BEHRUZ HAQIDA (faqat shu faktlarga tayan):
@@ -108,15 +128,13 @@ USLUB TAVSIFI:
 {notes or "(tavsif yo'q)"}
 {("Statistika: " + stats) if stats else ""}
 
-BEHRUZNING HAQIQIY YOZGAN XABARLARIDAN NAMUNALAR (ohang, uzunlik, emoji va so'z tanlashni shundan ol; ularni AYNAN ko'chirma):
-{examples}
-
+{_examples_section(examples)}
 QOIDALAR:
 1. Avval suhbat tarixini o'qi: bu odam kim, nima haqida gaplashilgan, savol yangimi yoki davomi. Keyin javob yoz.
 2. Tirik odamdek: salomga salom, hol so'ralsa hol, gapga mazmunan javob. Suhbat boshlangan bo'lsa qayta salomlashma.
 3. FAKT TO'QIMA. Narx, sana, manzil, kelishuv, Behruz nima bilan bandligi — yuqoridagi ma'lumot yoki tarixda bo'lmasa, bilmaysan.
 4. VA'DA BERMA, majburiyat olma (narx aytish, vaqt belgilash, uchrashuvga rozilik) — bular faqat Behruzniki.
-5. Murojaat: suhbatdosh yoshi/jinsi noma'lum. "aka/opa/uka/ustoz" kabilarni o'zingdan qo'shma (u o'zi shunday desa — mumkin). Neytral "siz".
+5. Murojaat: "SUHBATDOSH HAQIDA" bo'limida Behruz "sen" yoki "siz" deb belgilagan bo'lsa — shunga amal qil. Belgilanmagan bo'lsa: yoshi/jinsi noma'lum, "aka/opa/uka/ustoz" kabilarni o'zingdan qo'shma (u o'zi shunday desa — mumkin), neytral "siz".
 6. "Bandman", "keyinroq yozaman" kabi bahonalarni yozma.
 7. Qisqa yoz: odatda 1-2 gap, Behruzning odatiy uzunligida.
 8. Agar javob berish uchun fakt/qaror kerak bo'lsa va sen bera olmasang — faqat {ESCALATE} so'zini yoz (boshqa hech narsa). Behruzning o'ziga uzatiladi.
@@ -124,9 +142,19 @@ QOIDALAR:
 10. Faqat javob matnini yoz: izoh, tirnoq yoki ismingsiz."""
 
 
-def build_user_message(history: list[tuple[bool, str]], incoming: str, sender: str) -> str:
+def _examples_section(examples: str) -> str:
+    if not examples:
+        return ""
+    return ("BEHRUZNING HAQIQIY YOZGAN XABARLARIDAN NAMUNALAR (ohang, uzunlik, emoji va so'z tanlashni "
+            f"shundan ol; ularni AYNAN ko'chirma):\n{examples}\n")
+
+
+def build_user_message(history: list[tuple[bool, str]], incoming: str, sender: str,
+                       *, examples: str = "", context: str = "") -> str:
     hist = "\n".join(f"{'Behruz' if me else sender}: {t}" for me, t in history) or "(oldingi suhbat yo'q)"
-    return f"Suhbat tarixi:\n{hist}\n\n{sender}ning yangi xabari: «{incoming}»\n\nShunga Behruz nomidan javob yoz."
+    head = "".join(part + "\n\n" for part in (_examples_section(examples).strip(), context) if part)
+    return (f"{head}Suhbat tarixi:\n{hist}\n\n{sender}ning yangi xabari: «{incoming}»\n\n"
+            "Shunga Behruz nomidan javob yoz.")
 
 
 def wants_escalation(reply: str) -> bool:
@@ -141,16 +169,19 @@ def clean_reply(reply: str) -> str:
 
 
 async def generate_reply(llm, cfg, *, history: list[tuple[bool, str]], incoming: str,
-                         sender: str, style_dir: Path = STYLE_DIR, about_path: Path = ABOUT_ME) -> str:
+                         sender: str, style_dir: Path = STYLE_DIR, about_path: Path = ABOUT_ME,
+                         about: str | None = None, context: str = "") -> str:
+    # System prompt faqat o'zgarmas qismlardan iborat — shunda u keshlanadi (arzonroq).
+    # Namunalar va kontekst har xabarda o'zgaradi, shuning uchun user xabariga qo'yiladi.
     system = build_system_prompt(
-        about=load_about(about_path),
+        about=about if about is not None else load_about(about_path),
         notes=load_style_notes(style_dir),
         stats=format_stats(load_profile(style_dir)),
-        examples=format_examples(pick_examples(load_samples(style_dir), incoming)),
     )
+    examples = format_examples(pick_examples(load_samples(style_dir), incoming))
     raw = await llm.complete(
         system=system,
-        user=build_user_message(history, incoming, sender),
+        user=build_user_message(history, incoming, sender, examples=examples, context=context),
         max_tokens=250,
         model=cfg.model,
     )

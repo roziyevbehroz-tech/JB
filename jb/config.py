@@ -55,6 +55,10 @@ class Config:
     reply_delay_min: float
     reply_delay_max: float
 
+    api_token: str  # bo'sh bo'lsa ilova API'si yoqilmaydi
+    api_host: str
+    api_port: int
+
 
 def load_config() -> Config:
     _load_dotenv(ROOT / ".env")
@@ -81,6 +85,9 @@ def load_config() -> Config:
         ignore=_csv(env("JB_IGNORE", "")),
         reply_delay_min=float(env("JB_DELAY_MIN") or 3),
         reply_delay_max=float(env("JB_DELAY_MAX") or 9),
+        api_token=env("JB_API_TOKEN", ""),
+        api_host=env("JB_API_HOST", "127.0.0.1"),
+        api_port=int(env("JB_API_PORT") or 8080),
     )
 
 

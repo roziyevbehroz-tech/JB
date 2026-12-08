@@ -22,9 +22,37 @@ CREATE TABLE IF NOT EXISTS pending (
     created_ts REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'open'
 );
+CREATE TABLE IF NOT EXISTS contacts (
+    user_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    relation TEXT NOT NULL DEFAULT '',      -- oila / do'st / o'quvchi / ish / ...
+    address TEXT NOT NULL DEFAULT '',       -- '' | 'siz' | 'sen'
+    notes TEXT NOT NULL DEFAULT '',         -- Behruz yozgan eslatma
+    auto_reply INTEGER NOT NULL DEFAULT 1,  -- 0 = bot javob bermaydi, faqat xabar beradi
+    last_seen REAL NOT NULL DEFAULT 0
+);
+-- Faollik jurnali: boshqalarning xabar MATNI saqlanmaydi (CLAUDE.md, 2-qoida)
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    level TEXT NOT NULL,
+    action TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT ''
+);
 """
 
 MODES = ("off", "draft", "auto")
+
+# Ilovadan o'zgartiriladigan sozlamalar va ularning chegaralari (min, max)
+SETTING_LIMITS = {
+    "takeover_min": (0, 24 * 60),
+    "max_auto_turns": (1, 50),
+    "window_min": (5, 24 * 60),
+}
+CONTACT_FIELDS = ("relation", "address", "notes", "auto_reply")
 
 
 class Store:
@@ -110,3 +138,95 @@ class Store:
     def set_pending_status(self, pending_id: int, status: str) -> None:
         self.db.execute("UPDATE pending SET status=? WHERE id=?", (status, pending_id))
         self.db.commit()
+
+    # --- kv yordamchilari --------------------------------------------------
+    def _get(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def _set(self, key: str, value: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO kv(key, value) VALUES(?, ?)", (key, value))
+        self.db.commit()
+
+    # --- sozlamalar (ilovadan) ---------------------------------------------
+    def get_setting(self, name: str, default: int) -> int:
+        raw = self._get(f"setting:{name}")
+        return int(raw) if raw is not None else default
+
+    def set_setting(self, name: str, value: int) -> None:
+        if name not in SETTING_LIMITS:
+            raise ValueError(f"Noma'lum sozlama: {name}")
+        lo, hi = SETTING_LIMITS[name]
+        if not lo <= int(value) <= hi:
+            raise ValueError(f"{name} {lo}..{hi} oralig'ida bo'lishi kerak")
+        self._set(f"setting:{name}", str(int(value)))
+
+    # --- men haqimda -------------------------------------------------------
+    def get_about(self) -> str | None:
+        """None — ilovadan hali kiritilmagan (unda data/about_me.md ishlatiladi)."""
+        return self._get("about")
+
+    def set_about(self, text: str) -> None:
+        self._set("about", text.strip())
+
+    # --- hozirgi holat -----------------------------------------------------
+    def get_status(self, now: float) -> tuple[str, float]:
+        """(matn, tugash vaqti). Muddati o'tgan holat bo'sh qaytadi. until=0 — muddatsiz."""
+        text = self._get("status_text") or ""
+        until = float(self._get("status_until") or 0)
+        if text and until and now > until:
+            return "", 0.0
+        return text, until
+
+    def set_status(self, text: str, until: float) -> None:
+        self._set("status_text", text.strip())
+        self._set("status_until", str(float(until or 0)))
+
+    # --- kontaktlar --------------------------------------------------------
+    def touch_contact(self, user_id: int, name: str, username: str, now: float) -> sqlite3.Row:
+        self.db.execute(
+            "INSERT INTO contacts(user_id, name, username, last_seen) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, username=excluded.username, "
+            "last_seen=excluded.last_seen",
+            (user_id, name, username or "", now),
+        )
+        self.db.commit()
+        return self.get_contact(user_id)
+
+    def get_contact(self, user_id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM contacts WHERE user_id=?", (user_id,)).fetchone()
+
+    def list_contacts(self) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM contacts ORDER BY last_seen DESC").fetchall()
+
+    def update_contact(self, user_id: int, fields: dict) -> sqlite3.Row | None:
+        if not self.get_contact(user_id):
+            return None
+        clean = {k: v for k, v in fields.items() if k in CONTACT_FIELDS}
+        if "address" in clean and clean["address"] not in ("", "siz", "sen"):
+            raise ValueError("address: '', 'siz' yoki 'sen'")
+        if "auto_reply" in clean:
+            clean["auto_reply"] = 1 if clean["auto_reply"] else 0
+        for k in ("relation", "notes"):
+            if k in clean:
+                clean[k] = str(clean[k]).strip()[:500]
+        if clean:
+            sets = ", ".join(f"{k}=?" for k in clean)
+            self.db.execute(f"UPDATE contacts SET {sets} WHERE user_id=?", (*clean.values(), user_id))
+            self.db.commit()
+        return self.get_contact(user_id)
+
+    # --- faollik jurnali ---------------------------------------------------
+    def log_activity(self, now: float, user_id: int, name: str, level: str, action: str, reason: str = "") -> None:
+        self.db.execute(
+            "INSERT INTO activity(ts, user_id, name, level, action, reason) VALUES(?,?,?,?,?,?)",
+            (now, user_id, name, level, action, reason[:200]),
+        )
+        # jurnal cheksiz o'smasin
+        self.db.execute("DELETE FROM activity WHERE id <= (SELECT MAX(id) FROM activity) - 1000")
+        self.db.commit()
+
+    def list_activity(self, limit: int = 50) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT * FROM activity ORDER BY id DESC LIMIT ?", (max(1, min(limit, 200)),)
+        ).fetchall()

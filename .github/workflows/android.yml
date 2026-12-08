@@ -1,0 +1,66 @@
+# JB Android ilovasini bulutda yig'adi (Android Studio kerak emas).
+# Natija: "jb-app" relizidagi JB.apk — telefonga shu yerdan yuklab o'rnatiladi.
+name: Android APK
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      # Imzo kaliti faqat GitHub Secrets'da. Har doim bir xil kalit bo'lsa,
+      # telefon yangi APK'ni eskisining ustidan "yangilanish" sifatida o'rnatadi.
+      - name: Imzo kalitini tiklash
+        env:
+          JB_KEYSTORE_B64: ${{ secrets.JB_KEYSTORE_B64 }}
+        run: |
+          echo "$JB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/jb-release.p12"
+          echo "JB_KEYSTORE_PATH=$RUNNER_TEMP/jb-release.p12" >> "$GITHUB_ENV"
+
+      - name: APK yig'ish
+        env:
+          JB_KEYSTORE_PASSWORD: ${{ secrets.JB_KEYSTORE_PASSWORD }}
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Nomlash
+        run: cp android/app/build/outputs/apk/release/app-release.apk JB.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JB-apk
+          path: JB.apk
+
+      - name: Relizga joylash (jb-app)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete jb-app --yes --cleanup-tag || true
+          gh release create jb-app JB.apk \
+            --title "JB ilova — build ${{ github.run_number }}" \
+            --notes "Telefonda shu sahifani oching va JB.apk ni yuklab o'rnating." \
+            --target "${{ github.sha }}" \
+            --prerelease

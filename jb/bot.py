@@ -17,7 +17,8 @@ from . import policy
 from .config import Config, load_config, matches
 from .llm import LLM
 from .store import MODES, Store
-from .style import generate_reply, wants_escalation
+from .api import start_api
+from .style import build_context_block, generate_reply, wants_escalation
 from .triage import triage_message
 
 
@@ -36,6 +37,10 @@ class JB:
         self._bot_sent: set[tuple[int, int]] = set()  # o'zimiz yuborgan xabarlar (owner yozgani bilan aralashmasin)
 
     # --- yordamchilar ------------------------------------------------------
+    def _s(self, name: str) -> int:
+        """Sozlama: ilovadan o'zgartirilgan bo'lsa o'sha, aks holda .env dagi qiymat."""
+        return self.store.get_setting(name, getattr(self.cfg, name))
+
     async def _send(self, chat, text: str):
         msg = await self.client.send_message(chat, text)
         self._bot_sent.add((msg.chat_id, msg.id))
@@ -57,7 +62,7 @@ class JB:
             disclosure=self.cfg.disclosure,
             marker=self.cfg.marker,
             disclosure_text=self.cfg.disclosure_text,
-            already_disclosed=self.store.was_disclosed(chat_id, now, self.cfg.window_min),
+            already_disclosed=self.store.was_disclosed(chat_id, now, self._s("window_min")),
         )
         try:  # odamdek: avval o'qiydi (✓✓), keyin yozadi
             await self.client.send_read_acknowledge(chat_id)
@@ -65,7 +70,7 @@ class JB:
             print(f"O'qildi belgisi qo'yilmadi: {exc!r}")
         await self._typing_pause(chat_id, final)
         await self._send(chat_id, final)
-        self.store.record_auto_reply(chat_id, now, self.cfg.window_min, disclosed)
+        self.store.record_auto_reply(chat_id, now, self._s("window_min"), disclosed)
 
     # --- Saved Messages buyruqlari ----------------------------------------
     async def handle_command(self, text: str) -> None:
@@ -77,7 +82,7 @@ class JB:
         elif cmd == ".status":
             await self.notify_owner(
                 f"ℹ️ Rejim: {self.store.get_mode(self.cfg.default_mode)}\n"
-                f"Bir suhbatda maks. avto-javob: {self.cfg.max_auto_turns} / {self.cfg.window_min} daq."
+                f"Bir suhbatda maks. avto-javob: {self._s('max_auto_turns')} / {self._s('window_min')} daq."
             )
         elif cmd in (".send", ".skip") and len(parts) >= 2 and parts[1].isdigit():
             row = self.store.get_pending(int(parts[1]))
@@ -114,7 +119,7 @@ class JB:
                 print(f"[chiquvchi xizmat xabari, e'tiborsiz] chat {msg.chat_id}: {type(getattr(msg, 'action', None)).__name__}")
                 return
             self.store.note_owner_activity(msg.chat_id, time.time())  # Behruz o'zi yozdi — bot jim
-            print(f"[egasi o'zi yozdi] chat {msg.chat_id} — bot {self.cfg.takeover_min} daq. jim")
+            print(f"[egasi o'zi yozdi] chat {msg.chat_id} — bot {self._s('takeover_min')} daq. jim")
             return
 
         sender = await event.get_sender()
@@ -130,22 +135,26 @@ class JB:
         mode = self.store.get_mode(self.cfg.default_mode)
         if mode == "off":
             return
+        contact = self.store.touch_contact(sender.id, name, getattr(sender, "username", None) or "", now)
 
         history = await _history(self.client, chat_id, self.cfg.history_limit, self.me.id)
         if history and history[-1] == (False, text):
             history = history[:-1]
 
         is_vip = matches(self.cfg.vip, sender.id, getattr(sender, "username", None))
+        if not contact["auto_reply"]:  # ilovada "bot javob bermasin" deb belgilangan
+            is_vip = True
         tri = await triage_message(self.llm, self.cfg, text, history, is_vip=is_vip, has_media=bool(msg.media))
 
         action = policy.decide_action(
             mode,
             tri.level,
-            owner_active=self.store.owner_active(chat_id, now, self.cfg.takeover_min),
-            turns_exhausted=self.store.turns_exhausted(chat_id, now, self.cfg.window_min, self.cfg.max_auto_turns),
+            owner_active=self.store.owner_active(chat_id, now, self._s("takeover_min")),
+            turns_exhausted=self.store.turns_exhausted(chat_id, now, self._s("window_min"), self._s("max_auto_turns")),
             holding_reply=self.cfg.holding_reply,
         )
         print(f"[{name}] {tri.level} ({tri.reason}) -> {action}")
+        self.store.log_activity(now, sender.id, name, tri.level, action, tri.reason)
 
         link = f"tg://user?id={sender.id}"
         preview = text[:300] + ("…" if len(text) > 300 else "") or "(matnsiz xabar)"
@@ -162,7 +171,11 @@ class JB:
             return
 
         # routine → javob tayyorlaymiz
-        reply = await generate_reply(self.llm, self.cfg, history=history, incoming=text, sender=name)
+        status, _ = self.store.get_status(now)
+        reply = await generate_reply(
+            self.llm, self.cfg, history=history, incoming=text, sender=name,
+            about=self.store.get_about(), context=build_context_block(dict(contact), status),
+        )
         if not reply or wants_escalation(reply):
             await self.notify_owner(f"🔔 {name}: bot javob bera olmadi (fakt/qaror kerak)\n«{preview}»\n{link}")
             return
@@ -187,6 +200,7 @@ class JB:
         self.me = await self.client.get_me()
         print(f"Ulandi: {self.me.first_name} · rejim: {self.store.get_mode(cfg.default_mode)}")
         self.client.add_event_handler(self._safe(self.on_message), events.NewMessage())
+        await start_api(self.store, cfg)
         await self.client.run_until_disconnected()
 
     def _safe(self, fn):
