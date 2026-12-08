@@ -1,0 +1,8 @@
+# Maxfiy va shaxsiy narsalar — HECH QACHON git'ga kirmasin
+.env
+data/
+*.session
+*.sqlite
+.venv/
+__pycache__/
+.pytest_cache/
