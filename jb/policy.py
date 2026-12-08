@@ -22,6 +22,9 @@ def finalize_text(text: str, *, disclosure: str, marker: str, disclosure_text: s
     """
     text = text.rstrip()
     if disclosure == "marker":
+        # "?." / "!." g'alati ko'rinadi va botni oshkor qiladi — savol/undovga belgi qo'yilmaydi
+        if text.endswith(("?", "!")):
+            return text, False
         return text.rstrip(".").rstrip() + marker, False
     if disclosure == "always" or (disclosure == "first" and not already_disclosed):
         return f"{text} {disclosure_text}", True
@@ -37,3 +40,11 @@ def decide_action(mode: str, level: str, *, owner_active: bool,
     if turns_exhausted:
         return NOTIFY_LIMIT
     return DRAFT if mode == "draft" else REPLY
+
+
+def is_owner_written(msg) -> bool:
+    """Chiquvchi xabarni egasining o'zi yozganmi? Xizmat xabarlari (action) va bo'sh xabarlar
+    hisobga olinmaydi — aks holda bot sababsiz "egasi suhbatda" deb jim bo'lib qoladi."""
+    if getattr(msg, "action", None) is not None:
+        return False
+    return bool((getattr(msg, "message", None) or "").strip() or getattr(msg, "media", None))

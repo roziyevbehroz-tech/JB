@@ -85,7 +85,9 @@ def test_marker_adds_exactly_one_dot():
     assert fin("Salom") == ("Salom.", False)
     assert fin("Salom.") == ("Salom.", False)
     assert fin("Xo'p...  ") == ("Xo'p.", False)
-    assert fin("Qalaysiz?") == ("Qalaysiz?.", False)
+    assert fin("Qalaysiz?") == ("Qalaysiz?", False)
+    assert fin("Zo'r!") == ("Zo'r!", False)
+    assert fin("Eshitaman )") == ("Eshitaman ).", False)
 
 
 def test_other_disclosure_modes():
@@ -195,3 +197,12 @@ def test_stats_and_samples():
     samples = select_samples(msgs, n=20)
     assert 0 < len(samples) <= 20
     assert len({s["text"].lower() for s in samples}) == len(samples)  # takror yo'q
+
+
+def test_is_owner_written_ignores_service_and_empty():
+    from types import SimpleNamespace as NS
+    from jb.policy import is_owner_written
+    assert is_owner_written(NS(action=None, message="salom", media=None))
+    assert is_owner_written(NS(action=None, message="", media=object()))
+    assert not is_owner_written(NS(action=object(), message="", media=None))
+    assert not is_owner_written(NS(action=None, message="   ", media=None))

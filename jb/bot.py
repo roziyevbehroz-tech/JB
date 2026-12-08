@@ -59,6 +59,10 @@ class JB:
             disclosure_text=self.cfg.disclosure_text,
             already_disclosed=self.store.was_disclosed(chat_id, now, self.cfg.window_min),
         )
+        try:  # odamdek: avval o'qiydi (✓✓), keyin yozadi
+            await self.client.send_read_acknowledge(chat_id)
+        except Exception as exc:
+            print(f"O'qildi belgisi qo'yilmadi: {exc!r}")
         await self._typing_pause(chat_id, final)
         await self._send(chat_id, final)
         self.store.record_auto_reply(chat_id, now, self.cfg.window_min, disclosed)
@@ -106,7 +110,11 @@ class JB:
                 if (msg.message or "").startswith("."):
                     await self.handle_command(msg.message)
                 return
+            if not policy.is_owner_written(msg):
+                print(f"[chiquvchi xizmat xabari, e'tiborsiz] chat {msg.chat_id}: {type(getattr(msg, 'action', None)).__name__}")
+                return
             self.store.note_owner_activity(msg.chat_id, time.time())  # Behruz o'zi yozdi — bot jim
+            print(f"[egasi o'zi yozdi] chat {msg.chat_id} — bot {self.cfg.takeover_min} daq. jim")
             return
 
         sender = await event.get_sender()
