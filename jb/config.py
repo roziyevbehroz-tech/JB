@@ -43,7 +43,8 @@ class Config:
     window_min: int  # suhbat oynasi (daqiqa)
     takeover_min: int  # Behruz o'zi yozsa, bot necha daqiqa jim turadi
 
-    disclosure: str  # first | always | never
+    disclosure: str  # marker | first | always | never
+    marker: str  # marker rejimida har xabar oxiriga qo'yiladigan belgi
     disclosure_text: str
     holding_reply: bool  # muhim xabarga "ko'rdim, tez orada" deb javob berish
     holding_text: str
@@ -71,7 +72,8 @@ def load_config() -> Config:
         max_auto_turns=int(env("JB_MAX_AUTO_TURNS") or 4),
         window_min=int(env("JB_WINDOW_MIN") or 60),
         takeover_min=int(env("JB_TAKEOVER_MIN") or 30),
-        disclosure=env("JB_DISCLOSURE", "first"),
+        disclosure=env("JB_DISCLOSURE", "marker"),
+        marker=env("JB_MARKER", "."),
         disclosure_text=env("JB_DISCLOSURE_TEXT", "(Behruzning yordamchisi yozyapti 🤖)"),
         holding_reply=env("JB_HOLDING_REPLY", "0") == "1",
         holding_text=env("JB_HOLDING_TEXT", "Xabaringiz yetib keldi, Behruz tez orada o'zi javob beradi."),

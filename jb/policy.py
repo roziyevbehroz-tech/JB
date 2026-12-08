@@ -11,6 +11,23 @@ DRAFT = "draft"              # qoralama tayyorlab Behruzga ko'rsatamiz
 REPLY = "reply"              # o'zi javob yuboradi
 
 
+def finalize_text(text: str, *, disclosure: str, marker: str, disclosure_text: str,
+                  already_disclosed: bool) -> tuple[str, bool]:
+    """Yuboriladigan matnga belgi qo'yadi. (matn, shu xabarda AI ekani aytildimi) qaytaradi.
+
+    marker — har xabar oxirida bitta nuqta (Behruz bot yozganini taniydi, boshqalar sezmaydi)
+    first  — suhbat oynasidagi birinchi xabarga disclosure_text qo'shiladi
+    always — har xabarga disclosure_text
+    never  — hech narsa
+    """
+    text = text.rstrip()
+    if disclosure == "marker":
+        return text.rstrip(".").rstrip() + marker, False
+    if disclosure == "always" or (disclosure == "first" and not already_disclosed):
+        return f"{text} {disclosure_text}", True
+    return text, False
+
+
 def decide_action(mode: str, level: str, *, owner_active: bool,
                   turns_exhausted: bool, holding_reply: bool) -> str:
     if mode == "off" or owner_active:

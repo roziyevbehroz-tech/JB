@@ -76,6 +76,25 @@ def test_policy_matrix():
     assert act("auto") == policy.REPLY
 
 
+def fin(text, mode="marker", already=False):
+    return policy.finalize_text(text, disclosure=mode, marker=".", disclosure_text="(AI)",
+                                already_disclosed=already)
+
+
+def test_marker_adds_exactly_one_dot():
+    assert fin("Salom") == ("Salom.", False)
+    assert fin("Salom.") == ("Salom.", False)
+    assert fin("Xo'p...  ") == ("Xo'p.", False)
+    assert fin("Qalaysiz?") == ("Qalaysiz?.", False)
+
+
+def test_other_disclosure_modes():
+    assert fin("Salom", "first") == ("Salom (AI)", True)
+    assert fin("Salom", "first", already=True) == ("Salom", False)
+    assert fin("Salom", "always", already=True) == ("Salom (AI)", True)
+    assert fin("Salom", "never") == ("Salom", False)
+
+
 # --- store ------------------------------------------------------------------
 def test_store_mode_and_turns():
     s = Store(":memory:")

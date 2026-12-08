@@ -50,21 +50,17 @@ class JB:
         async with self.client.action(chat_id, "typing"):
             await asyncio.sleep(delay)
 
-    def _disclosure_suffix(self, chat_id: int, now: float) -> tuple[str, bool]:
-        mode = self.cfg.disclosure
-        if mode == "never":
-            return "", False
-        if mode == "always":
-            return f" {self.cfg.disclosure_text}", True
-        if self.store.was_disclosed(chat_id, now, self.cfg.window_min):
-            return "", False
-        return f" {self.cfg.disclosure_text}", True
-
     async def _deliver(self, chat_id: int, text: str) -> None:
         now = time.time()
-        suffix, disclosed = self._disclosure_suffix(chat_id, now)
-        await self._typing_pause(chat_id, text)
-        await self._send(chat_id, text + suffix)
+        final, disclosed = policy.finalize_text(
+            text,
+            disclosure=self.cfg.disclosure,
+            marker=self.cfg.marker,
+            disclosure_text=self.cfg.disclosure_text,
+            already_disclosed=self.store.was_disclosed(chat_id, now, self.cfg.window_min),
+        )
+        await self._typing_pause(chat_id, final)
+        await self._send(chat_id, final)
         self.store.record_auto_reply(chat_id, now, self.cfg.window_min, disclosed)
 
     # --- Saved Messages buyruqlari ----------------------------------------
